@@ -1,3 +1,5 @@
+from app.models.capa import CapaAction, Deviation
+from app.models.costing import WoConversionCost
 from app.models.enums import (
     BatchStatus,
     DocStatus,
@@ -6,6 +8,7 @@ from app.models.enums import (
     QcStatus,
     ValidationStatus,
 )
+from app.models.maintenance import CalibrationRecord, EquipmentAsset, MaintenanceLog
 from app.models.inventory import (
     GrnHeader,
     GrnLine,
@@ -94,4 +97,10 @@ __all__ = [
     "QcInspectionResult",
     "LineClearanceLog",
     "CoaCertificate",
+    "EquipmentAsset",
+    "MaintenanceLog",
+    "CalibrationRecord",
+    "Deviation",
+    "CapaAction",
+    "WoConversionCost",
 ]

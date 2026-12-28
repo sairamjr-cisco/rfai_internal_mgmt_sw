@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -5,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.models.enums import BatchStatus, DocStatus, ValidationStatus
+from app.models.maintenance import CalibrationRecord, EquipmentAsset, MaintenanceLog
 from app.models.masters import (
     BomHeader,
     Item,
@@ -398,6 +400,83 @@ def seed_all(db: Session) -> None:
                     created_by=admin.id,
                 )
             )
+
+    # 9. Phase 2 Equipment Assets, PM Log, and Calibration Record
+    today = date.today()
+    sd_asset = db.execute(
+        select(EquipmentAsset).where(EquipmentAsset.equipment_code == "SD-001")
+    ).scalar_one_or_none()
+    if not sd_asset:
+        sd_asset = EquipmentAsset(
+            equipment_code="SD-001",
+            name="Spray Dryer Tower 1",
+            line_code="SD-001",
+            asset_type="Dryer",
+            status="OPERATIONAL",
+            last_pm_date=today - timedelta(days=20),
+            next_pm_date=today + timedelta(days=10),
+            created_by=admin.id,
+        )
+        db.add(sd_asset)
+        db.flush()
+
+    hd_asset = db.execute(
+        select(EquipmentAsset).where(EquipmentAsset.equipment_code == "HD-001")
+    ).scalar_one_or_none()
+    if not hd_asset:
+        hd_asset = EquipmentAsset(
+            equipment_code="HD-001",
+            name="Heat Pump Dehydrator 1",
+            line_code="HPD-001",
+            asset_type="Dehydrator",
+            status="OPERATIONAL",
+            last_pm_date=today - timedelta(days=15),
+            next_pm_date=today + timedelta(days=15),
+            created_by=admin.id,
+        )
+        db.add(hd_asset)
+        db.flush()
+
+    has_pm = db.execute(
+        select(MaintenanceLog).where(
+            MaintenanceLog.equipment_id == sd_asset.id,
+            MaintenanceLog.maintenance_type == "PREVENTIVE",
+        )
+    ).scalar_one_or_none()
+    if not has_pm:
+        db.add(
+            MaintenanceLog(
+                equipment_id=sd_asset.id,
+                maintenance_type="PREVENTIVE",
+                description="Quarterly atomizer nozzle & cyclone seal inspection",
+                downtime_minutes=45,
+                cost=Decimal("2500.00"),
+                performed_by="M. Deshmukh",
+                status="COMPLETED",
+                created_by=admin.id,
+            )
+        )
+
+    has_cal = db.execute(
+        select(CalibrationRecord).where(
+            CalibrationRecord.equipment_id == sd_asset.id,
+            CalibrationRecord.parameter_name == "Inlet Air Temperature PT-100",
+        )
+    ).scalar_one_or_none()
+    if not has_cal:
+        db.add(
+            CalibrationRecord(
+                equipment_id=sd_asset.id,
+                parameter_name="Inlet Air Temperature PT-100",
+                reference_standard="NABL Master RTD Calibrator",
+                measured_value="160.2 °C",
+                tolerance="± 0.5 °C",
+                result="PASS",
+                next_due_date=today + timedelta(days=180),
+                certificate_ref="CAL-RFAI-2026-001",
+                created_by=admin.id,
+            )
+        )
 
     db.commit()
 

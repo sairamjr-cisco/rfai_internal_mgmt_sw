@@ -1,9 +1,21 @@
+from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.core.security import hash_password
-from app.models.masters import Machine, StorageLocation, Store
+from app.models.enums import BatchStatus, DocStatus, ValidationStatus
+from app.models.masters import (
+    BomHeader,
+    Item,
+    Machine,
+    Partner,
+    ProductSpec,
+    SopHeader,
+    StorageLocation,
+    Store,
+)
+from app.models.production import ManufacturingOrder, WorkOrder
 from app.models.security import Permission, Role, RolePermission, User, UserRole
 
 ROLES_PERMISSIONS: dict[str, list[str]] = {
@@ -73,16 +85,72 @@ PERMISSION_DESCRIPTIONS: dict[str, str] = {
 
 DEFAULT_STORES = [
     ("MAIN_STORE", "RFAI Main Factory Store", "Primary factory warehouse"),
+    ("RAW_MAT_STORE", "Raw Material Store", "Dedicated ambient raw material & packaging store"),
+    ("COLD_FG_STORE", "Cold Storage / Finished Goods Store", "Temperature-controlled & FG dispatch warehouse"),
 ]
 
 DEFAULT_LOCATIONS = [
-    ("QUARANTINE", "Quarantine / Incoming Hold", "QUARANTINE"),
-    ("RM_STORE", "Raw Material Ambient Store", "RM"),
-    ("COLD_ROOM", "Cold Storage Room (4°C)", "COLD_STORAGE"),
-    ("WIP_FLOOR", "Shop-Floor WIP Staging", "WIP"),
-    ("FG_STORE", "Finished Goods Dispatch Store", "FG"),
-    ("REJECTED", "Rejected & Scrap Cage", "REJECTED"),
-    ("SPARES", "Engineering Spares & Consumables", "SPARES"),
+    ("QUARANTINE", "Quarantine / Incoming Hold", "QUARANTINE", "MAIN_STORE"),
+    ("RM_STORE", "Raw Material Ambient Store", "RM", "MAIN_STORE"),
+    ("COLD_ROOM", "Cold Storage Room (4°C)", "COLD_STORAGE", "MAIN_STORE"),
+    ("WIP_FLOOR", "Shop-Floor WIP Staging", "WIP", "MAIN_STORE"),
+    ("FG_STORE", "Finished Goods Dispatch Store", "FG", "MAIN_STORE"),
+    ("REJECTED", "Rejected & Scrap Cage", "REJECTED", "MAIN_STORE"),
+    ("SPARES", "Engineering Spares & Consumables", "SPARES", "MAIN_STORE"),
+    ("RM-RACK-A1", "RM Rack A1 – Fresh Produce & Pulps", "RM", "RAW_MAT_STORE"),
+    ("RM-RACK-A2", "RM Rack A2 – Additives & Carriers", "RM", "RAW_MAT_STORE"),
+    ("PKG-BAY-01", "Packaging Bay 01 – Pouches & Cartons", "PACKAGING", "RAW_MAT_STORE"),
+    ("COLD-CHAMBER-1", "Cold Chamber 1 (4°C)", "COLD_STORAGE", "COLD_FG_STORE"),
+    ("FG-ZONE-B1", "FG Dispatch Zone B1", "FG", "COLD_FG_STORE"),
+    ("FG-ZONE-B2", "FG Export Pallet Zone B2", "FG", "COLD_FG_STORE"),
+]
+
+RFAI_SUPPLIERS = [
+    (
+        "SUP-RATNAGIRI",
+        "Ratnagiri Agro Orchards Pvt Ltd",
+        "SUPPLIER",
+        "27AABCR1234A1Z5",
+        "dispatch@ratnagiriagro.in",
+        "+91-9822011223",
+        "MIDC Ratnagiri, Maharashtra",
+    ),
+    (
+        "SUP-MYSORE-FPO",
+        "Mysore Horticulture FPO",
+        "SUPPLIER",
+        "29AABCM5678B1Z2",
+        "orders@mysorefpo.org",
+        "+91-9845022334",
+        "Nanjangud Road, Mysuru, Karnataka",
+    ),
+    (
+        "SUP-GUJ-STARCH",
+        "Gujarat Nutri-Ingredients Ltd",
+        "SUPPLIER",
+        "24AABCG9012C1Z8",
+        "sales@gujnutri.in",
+        "+91-9825033445",
+        "GIDC Ankleshwar, Gujarat",
+    ),
+    (
+        "SUP-FLEXIPACK",
+        "Deccan Food-Grade Packaging Co",
+        "SUPPLIER",
+        "27AABCD3456D1Z1",
+        "qa@deccanpack.in",
+        "+91-9823044556",
+        "Chakan MIDC, Pune, Maharashtra",
+    ),
+]
+
+RFAI_ITEMS = [
+    ("RM-MNG-ALPH", "Fresh Alphonso Mango (Grade-A)", "RM", "kg", "Chilled 8-12°C, Max 5 Days", 7),
+    ("RM-BAN-YEL", "Fresh Yelakki Banana (Ripened)", "RM", "kg", "Ambient 18-22°C, Ventilated", 5),
+    ("ADD-MDX-DE10", "Maltodextrin DE-10 (Food Grade)", "ADDITIVE", "kg", "Cool & Dry (<25°C, <60% RH)", 730),
+    ("PKG-POUCH-250", "Food-Grade Stand-Up Pouch (250g)", "PACKAGING", "pcs", "Clean Dry Packaging Store", 1095),
+    ("FG-MNG-PWD", "Spray-Dried Mango Powder", "FG", "kg", "Cool & Dry (<25°C, Sealed)", 365),
+    ("FG-BAN-FD", "Freeze-Dried Banana Slices", "FG", "kg", "Cool & Dry (<25°C, Nitrogen Flushed)", 540),
 ]
 
 RFAI_MACHINES = [
@@ -160,15 +228,14 @@ def seed_all(db: Session) -> None:
             db.flush()
         store_map[code] = store
 
-    main_store = store_map["MAIN_STORE"]
-    for loc_code, loc_name, loc_type in DEFAULT_LOCATIONS:
+    for loc_code, loc_name, loc_type, parent_store_code in DEFAULT_LOCATIONS:
         loc = db.execute(
             select(StorageLocation).where(StorageLocation.location_code == loc_code)
         ).scalar_one_or_none()
         if not loc:
             db.add(
                 StorageLocation(
-                    store_id=main_store.id,
+                    store_id=store_map[parent_store_code].id,
                     location_code=loc_code,
                     name=loc_name,
                     location_type=loc_type,
@@ -189,6 +256,145 @@ def seed_all(db: Session) -> None:
                     work_centre=wc,
                     status=m_status,
                     capacity_kg_hr=cap,
+                    created_by=admin.id,
+                )
+            )
+
+    # 6. RFAI Suppliers (Partners)
+    for p_code, p_name, p_type, gstin, email, phone, address in RFAI_SUPPLIERS:
+        partner = db.execute(
+            select(Partner).where(Partner.partner_code == p_code)
+        ).scalar_one_or_none()
+        if not partner:
+            db.add(
+                Partner(
+                    partner_code=p_code,
+                    name=p_name,
+                    partner_type=p_type,
+                    gstin=gstin,
+                    contact_email=email,
+                    contact_phone=phone,
+                    address=address,
+                    created_by=admin.id,
+                )
+            )
+
+    # 7. RFAI Items
+    item_map: dict[str, Item] = {}
+    for i_code, i_name, i_type, uom, cond, shelf_life in RFAI_ITEMS:
+        item = db.execute(
+            select(Item).where(Item.item_code == i_code)
+        ).scalar_one_or_none()
+        if not item:
+            item = Item(
+                item_code=i_code,
+                name=i_name,
+                item_type=i_type,
+                base_uom=uom,
+                storage_conditions=cond,
+                shelf_life_days=shelf_life,
+                created_by=admin.id,
+            )
+            db.add(item)
+            db.flush()
+        item_map[i_code] = item
+
+    # 8. Baseline Spec, BOM, SOP & Starter MO/WO for Tab 2
+    fg_item = item_map.get("FG-MNG-PWD")
+    sd_machine = db.execute(
+        select(Machine).where(Machine.machine_code == "SD-001")
+    ).scalar_one_or_none()
+
+    if fg_item and sd_machine:
+        spec = db.execute(
+            select(ProductSpec).where(
+                ProductSpec.spec_code == "SPEC-MNG-PWD-01",
+                ProductSpec.version == 1,
+            )
+        ).scalar_one_or_none()
+        if not spec:
+            spec = ProductSpec(
+                spec_code="SPEC-MNG-PWD-01",
+                item_id=fg_item.id,
+                version=1,
+                status=DocStatus.APPROVED,
+                validation_status=ValidationStatus.TO_BE_VALIDATED,
+                parameters_json=[],
+                created_by=admin.id,
+            )
+            db.add(spec)
+            db.flush()
+
+        bom = db.execute(
+            select(BomHeader).where(
+                BomHeader.bom_code == "BOM-MNG-PWD-01",
+                BomHeader.version == 1,
+            )
+        ).scalar_one_or_none()
+        if not bom:
+            bom = BomHeader(
+                bom_code="BOM-MNG-PWD-01",
+                output_item_id=fg_item.id,
+                version=1,
+                status=DocStatus.APPROVED,
+                expected_yield_pct=None,
+                validation_status=ValidationStatus.TO_BE_VALIDATED,
+                created_by=admin.id,
+            )
+            db.add(bom)
+            db.flush()
+
+        sop = db.execute(
+            select(SopHeader).where(
+                SopHeader.sop_number == "SOP-SD-MNG-01",
+                SopHeader.version == 1,
+            )
+        ).scalar_one_or_none()
+        if not sop:
+            sop = SopHeader(
+                sop_number="SOP-SD-MNG-01",
+                title="Spray Drying of Alphonso Mango Pulp",
+                item_id=fg_item.id,
+                machine_id=sd_machine.id,
+                version=1,
+                status=DocStatus.APPROVED,
+                created_by=admin.id,
+            )
+            db.add(sop)
+            db.flush()
+
+        mo = db.execute(
+            select(ManufacturingOrder).where(
+                ManufacturingOrder.mo_number == "MO-RFAI-2612-001"
+            )
+        ).scalar_one_or_none()
+        if not mo:
+            mo = ManufacturingOrder(
+                mo_number="MO-RFAI-2612-001",
+                item_id=fg_item.id,
+                sales_order_ref="SO-2612-001",
+                planned_qty=Decimal("100.000"),
+                status=BatchStatus.PLANNED,
+                created_by=admin.id,
+            )
+            db.add(mo)
+            db.flush()
+
+        wo = db.execute(
+            select(WorkOrder).where(WorkOrder.wo_number == "WO-SD-001-001")
+        ).scalar_one_or_none()
+        if not wo:
+            db.add(
+                WorkOrder(
+                    wo_number="WO-SD-001-001",
+                    mo_id=mo.id,
+                    machine_id=sd_machine.id,
+                    item_id=fg_item.id,
+                    bom_id=bom.id,
+                    sop_id=sop.id,
+                    spec_id=spec.id,
+                    planned_qty=Decimal("100.000"),
+                    status=BatchStatus.PLANNED,
                     created_by=admin.id,
                 )
             )

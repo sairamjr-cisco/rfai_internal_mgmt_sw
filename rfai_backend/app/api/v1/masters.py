@@ -5,14 +5,26 @@ from sqlalchemy.orm import Session
 from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.security import get_current_user, require_permission
-from app.models.masters import Item, Machine, Partner, StorageLocation, Store
+from app.models.masters import (
+    BomHeader,
+    Item,
+    Machine,
+    Partner,
+    ProductSpec,
+    SopHeader,
+    StorageLocation,
+    Store,
+)
 from app.models.security import User
 from app.schemas.masters import (
+    BomHeaderOut,
     ItemCreate,
     ItemOut,
     MachineOut,
     PartnerCreate,
     PartnerOut,
+    ProductSpecOut,
+    SopHeaderOut,
     StorageLocationOut,
     StoreOut,
 )
@@ -144,6 +156,42 @@ def list_machines(
 ):
     return (
         db.execute(select(Machine).where(Machine.is_active.is_(True)).order_by(Machine.machine_code))
+        .scalars()
+        .all()
+    )
+
+
+@router.get("/boms", response_model=list[BomHeaderOut])
+def list_boms(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    return (
+        db.execute(select(BomHeader).where(BomHeader.is_active.is_(True)).order_by(BomHeader.bom_code))
+        .scalars()
+        .all()
+    )
+
+
+@router.get("/sops", response_model=list[SopHeaderOut])
+def list_sops(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    return (
+        db.execute(select(SopHeader).where(SopHeader.is_active.is_(True)).order_by(SopHeader.sop_number))
+        .scalars()
+        .all()
+    )
+
+
+@router.get("/specs", response_model=list[ProductSpecOut])
+def list_specs(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    return (
+        db.execute(select(ProductSpec).where(ProductSpec.is_active.is_(True)).order_by(ProductSpec.spec_code))
         .scalars()
         .all()
     )

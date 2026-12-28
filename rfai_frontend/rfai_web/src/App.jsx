@@ -100,6 +100,9 @@ export default function App() {
   const [suppliers, setSuppliers] = useState([]);
   const [stores, setStores] = useState([]);
   const [machines, setMachines] = useState([]);
+  const [boms, setBoms] = useState([]);
+  const [sops, setSops] = useState([]);
+  const [specs, setSpecs] = useState([]);
   const [lots, setLots] = useState([]);
   const [fefoLots, setFefoLots] = useState([]);
   const [pendingInspections, setPendingInspections] = useState({
@@ -128,6 +131,18 @@ export default function App() {
   const [byproductKg, setByproductKg] = useState('15');
   const [lastMassBalance, setLastMassBalance] = useState(null);
   const [operatorAlert, setOperatorAlert] = useState(null);
+
+  // Tab 2 New Work Order Modal
+  const [showWoModal, setShowWoModal] = useState(false);
+  const [woItemId, setWoItemId] = useState('');
+  const [woMachineId, setWoMachineId] = useState('');
+  const [woBomId, setWoBomId] = useState('');
+  const [woSopId, setWoSopId] = useState('');
+  const [woSpecId, setWoSpecId] = useState('');
+  const [woPlannedQty, setWoPlannedQty] = useState('100');
+  const [woSalesOrderRef, setWoSalesOrderRef] = useState('');
+  const [woError, setWoError] = useState(null);
+  const [woSaving, setWoSaving] = useState(false);
 
   // Tab 3 GRN Form State
   const [grnSupplierId, setGrnSupplierId] = useState('');
@@ -201,26 +216,40 @@ export default function App() {
     if (!token || !isOnline) return;
 
     try {
-      const [woRes, itemRes, supRes, storeRes, machRes, lotRes, fefoRes, pendRes] =
-        await Promise.all([
-          apiRequest('/wo').catch((e) => {
-            if (e.isNetworkError) throw e;
-            return [];
-          }),
-          apiRequest('/items').catch((e) => {
-            if (e.isNetworkError) throw e;
-            return [];
-          }),
-          apiRequest('/partners?partner_type=SUPPLIER').catch(() => []),
-          apiRequest('/stores').catch(() => []),
-          apiRequest('/machines').catch(() => []),
-          apiRequest('/lots').catch(() => []),
-          apiRequest('/lots/fefo').catch(() => []),
-          apiRequest('/inspections/pending').catch(() => ({
-            hold_lots: [],
-            pending_inspections: [],
-          })),
-        ]);
+      const [
+        woRes,
+        itemRes,
+        supRes,
+        storeRes,
+        machRes,
+        bomRes,
+        sopRes,
+        specRes,
+        lotRes,
+        fefoRes,
+        pendRes,
+      ] = await Promise.all([
+        apiRequest('/wo').catch((e) => {
+          if (e.isNetworkError) throw e;
+          return [];
+        }),
+        apiRequest('/items').catch((e) => {
+          if (e.isNetworkError) throw e;
+          return [];
+        }),
+        apiRequest('/partners?partner_type=SUPPLIER').catch(() => []),
+        apiRequest('/stores').catch(() => []),
+        apiRequest('/machines').catch(() => []),
+        apiRequest('/boms').catch(() => []),
+        apiRequest('/sops').catch(() => []),
+        apiRequest('/specs').catch(() => []),
+        apiRequest('/lots').catch(() => []),
+        apiRequest('/lots/fefo').catch(() => []),
+        apiRequest('/inspections/pending').catch(() => ({
+          hold_lots: [],
+          pending_inspections: [],
+        })),
+      ]);
 
       setBackendBanner(null);
       setWorkOrders(Array.isArray(woRes) ? woRes : []);
@@ -228,6 +257,9 @@ export default function App() {
       setSuppliers(Array.isArray(supRes) ? supRes : []);
       setStores(Array.isArray(storeRes) ? storeRes : []);
       setMachines(Array.isArray(machRes) ? machRes : []);
+      setBoms(Array.isArray(bomRes) ? bomRes : []);
+      setSops(Array.isArray(sopRes) ? sopRes : []);
+      setSpecs(Array.isArray(specRes) ? specRes : []);
       setLots(Array.isArray(lotRes) ? lotRes : []);
       setFefoLots(Array.isArray(fefoRes) ? fefoRes : []);
       setPendingInspections(
@@ -386,7 +418,8 @@ export default function App() {
 
   const filteredFefoLots = useMemo(() => {
     const q = lotSearch.trim().toLowerCase();
-    const list = fefoLots.length > 0 ? fefoLots : lots.filter((l) => l.qc_status === 'RELEASED');
+    const rawList = fefoLots.length > 0 ? fefoLots : lots.filter((l) => l.qc_status === 'RELEASED');
+    const list = rawList.filter((l) => l.lot_type !== 'FG');
     if (!q) return list;
     return list.filter((l) => l.lot_number.toLowerCase().includes(q));
   }, [fefoLots, lots, lotSearch]);
@@ -394,6 +427,76 @@ export default function App() {
   const effectiveLotId = filteredFefoLots.some((l) => l.id === selectedLotId)
     ? selectedLotId
     : filteredFefoLots[0]?.id || '';
+
+  const effectiveWoItemId =
+    woItemId || items.find((i) => i.item_type === 'FG')?.id || items[0]?.id || '';
+  const effectiveWoMachineId =
+    woMachineId ||
+    machines.find((m) => m.machine_code === 'SD-001')?.id ||
+    machines[0]?.id ||
+    '';
+  const effectiveWoBomId = woBomId || boms[0]?.id || '';
+  const effectiveWoSopId = woSopId || sops[0]?.id || '';
+  const effectiveWoSpecId = woSpecId || specs[0]?.id || '';
+
+  const handleCreateWorkOrder = async (e) => {
+    e.preventDefault();
+    setWoError(null);
+    const qty = Number(woPlannedQty);
+    if (
+      !effectiveWoItemId ||
+      !effectiveWoMachineId ||
+      !effectiveWoBomId ||
+      !effectiveWoSopId ||
+      !effectiveWoSpecId
+    ) {
+      setWoError('Item, Machine, BOM, SOP, and Product Spec are all required.');
+      return;
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setWoError('Planned quantity must be greater than 0.');
+      return;
+    }
+    if (!isOnline) {
+      setWoError('You are offline. Reconnect to create a Work Order.');
+      return;
+    }
+    setWoSaving(true);
+    try {
+      const mo = await apiRequest('/mo', {
+        method: 'POST',
+        body: {
+          item_id: effectiveWoItemId,
+          sales_order_ref: woSalesOrderRef.trim() || null,
+          planned_qty: qty,
+        },
+      });
+      const wo = await apiRequest('/wo', {
+        method: 'POST',
+        body: {
+          mo_id: mo.id,
+          machine_id: effectiveWoMachineId,
+          item_id: effectiveWoItemId,
+          bom_id: effectiveWoBomId,
+          sop_id: effectiveWoSopId,
+          spec_id: effectiveWoSpecId,
+          planned_qty: qty,
+        },
+      });
+      await refreshAllData();
+      if (wo?.id) {
+        setSelectedWoId(wo.id);
+      }
+      setShowWoModal(false);
+      setWoPlannedQty('100');
+      setWoSalesOrderRef('');
+      showToast('success', `Work Order ${wo.wo_number} created and selected.`);
+    } catch (err) {
+      setWoError(err.message || 'Failed to create Work Order.');
+    } finally {
+      setWoSaving(false);
+    }
+  };
 
   const handleWoStatus = async (eventType) => {
     if (!selectedWo) return;
@@ -1170,15 +1273,30 @@ export default function App() {
                     {selectedWo ? selectedWo.wo_number : 'Select a Work Order'}
                   </h2>
                 </div>
-                {selectedWo && (
-                  <span
-                    className={`px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(
-                      selectedWo.status
-                    )}`}
-                  >
-                    {selectedWo.status}
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {selectedWo && (
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-bold border ${statusBadgeClass(
+                        selectedWo.status
+                      )}`}
+                    >
+                      {selectedWo.status}
+                    </span>
+                  )}
+                  {(hasPermission('production:execute') || hasPermission('masters:write')) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWoError(null);
+                        setShowWoModal(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>New Work Order</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <select
@@ -2223,6 +2341,171 @@ export default function App() {
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
                 >
                   {itemSaving ? 'Saving...' : 'Create Item'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* ================= NEW WORK ORDER MODAL ================= */}
+      {showWoModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowWoModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Create Manufacturing &amp; Work Order
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowWoModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {woError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{woError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateWorkOrder} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Output Item *
+                </label>
+                <select
+                  value={effectiveWoItemId}
+                  onChange={(e) => setWoItemId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                >
+                  {items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.item_code} — {it.name} ({it.item_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Machine / Line *
+                  </label>
+                  <select
+                    value={effectiveWoMachineId}
+                    onChange={(e) => setWoMachineId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  >
+                    {machines.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.machine_code} — {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Planned Qty (kg) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0.001"
+                    step="0.001"
+                    required
+                    value={woPlannedQty}
+                    onChange={(e) => setWoPlannedQty(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Locked BOM *
+                  </label>
+                  <select
+                    value={effectiveWoBomId}
+                    onChange={(e) => setWoBomId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  >
+                    {boms.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.bom_code} v{b.version}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Locked SOP *
+                  </label>
+                  <select
+                    value={effectiveWoSopId}
+                    onChange={(e) => setWoSopId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  >
+                    {sops.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.sop_number} v{s.version}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Locked Spec *
+                  </label>
+                  <select
+                    value={effectiveWoSpecId}
+                    onChange={(e) => setWoSpecId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                  >
+                    {specs.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.spec_code} v{sp.version}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Sales Order Ref (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={woSalesOrderRef}
+                  onChange={(e) => setWoSalesOrderRef(e.target.value)}
+                  placeholder="SO-2612-002"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWoModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={woSaving}
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  {woSaving ? 'Creating...' : 'Create Work Order'}
                 </button>
               </div>
             </form>

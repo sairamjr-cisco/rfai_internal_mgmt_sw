@@ -36,6 +36,9 @@ import {
   Calculator,
   Download,
   CalendarClock,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { API_BASE_URL, apiRequest, setUnauthorizedHandler } from './api/client';
 import { enqueueMutation, flushOutbox, getOutbox } from './utils/offlineQueue';
@@ -92,6 +95,8 @@ export default function App() {
 
   // Navigation & Connectivity
   const [activeTab, setActiveTab] = useState('control_tower');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -1051,6 +1056,84 @@ export default function App() {
     return m;
   }, [deviations]);
 
+  const navGroups = useMemo(
+    () => [
+      {
+        label: 'OPERATIONS',
+        items: [
+          {
+            id: 'control_tower',
+            label: 'Control Tower',
+            subtitle: 'Management KPIs, Machine Status & Digital Batch Records',
+            icon: LayoutDashboard,
+          },
+          {
+            id: 'shop_floor',
+            label: 'Operator Tablet',
+            subtitle: 'Work Order Execution, FEFO Consumption & Mass Balance',
+            icon: Tablet,
+          },
+        ],
+      },
+      {
+        label: 'STORES & QUALITY',
+        items: [
+          {
+            id: 'stores_qc',
+            label: 'GRN & Incoming QC',
+            subtitle: 'Goods Receipt, Quarantine & Lot Disposition',
+            icon: PackageCheck,
+            badge: pendingInspections.hold_lots?.length || 0,
+          },
+          {
+            id: 'capa',
+            label: 'Deviation & CAPA',
+            subtitle: 'Quality Deviations, Root Cause & Corrective Actions',
+            icon: AlertOctagon,
+          },
+          {
+            id: 'audit',
+            label: 'Audit & Traceability',
+            subtitle: 'Immutable Audit Trail & Lot Genealogy',
+            icon: History,
+          },
+        ],
+      },
+      {
+        label: 'ASSETS & FINANCE',
+        items: [
+          {
+            id: 'maintenance',
+            label: 'Maintenance & Cal.',
+            subtitle: 'Equipment PM Schedules, Logs & Instrument Calibration',
+            icon: Wrench,
+          },
+          {
+            id: 'costing',
+            label: 'Batch Costing',
+            subtitle: 'Work Order RM & Conversion Costing',
+            icon: Calculator,
+          },
+          {
+            id: 'exports',
+            label: 'Vyapar Export',
+            subtitle: 'Accounting-Ready UTF-8 CSV Downloads',
+            icon: Download,
+          },
+        ],
+      },
+    ],
+    [pendingInspections.hold_lots]
+  );
+
+  const activeNavMeta = useMemo(() => {
+    for (const grp of navGroups) {
+      const found = grp.items.find((i) => i.id === activeTab);
+      if (found) return found;
+    }
+    return navGroups[0].items[0];
+  }, [navGroups, activeTab]);
+
   const effectiveMEquipId = mEquipId || equipmentList[0]?.id || '';
   const effectiveCalEquipId = calEquipId || equipmentList[0]?.id || '';
   const effectiveCapaDevId = capaDevId || deviations[0]?.id || '';
@@ -1442,174 +1525,318 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans">
-      {/* Global Top Bar */}
-      <header className="sticky top-0 z-30 bg-slate-900 text-white shadow-md border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold shadow-sm">
-              <Factory className="w-5 h-5" />
+    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans flex">
+      {/* ================= DESKTOP COLLAPSIBLE LEFT SIDEBAR ================= */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 z-30 bg-slate-900 text-white border-r border-slate-800 transition-all duration-200 ${
+          sidebarCollapsed ? 'lg:w-16' : 'lg:w-64'
+        }`}
+      >
+        {/* Brand & Collapse Toggle */}
+        <div className="h-16 px-3 flex items-center justify-between border-b border-slate-800 shrink-0">
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-8 w-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold shrink-0">
+                <Factory className="w-4 h-4" />
+              </div>
+              <div className="truncate">
+                <div className="text-sm font-bold tracking-tight leading-tight">RFAI MES</div>
+                <div className="text-[10px] text-slate-400 truncate">Raja Food &amp; Agro</div>
+              </div>
             </div>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold tracking-tight leading-tight">
-                RFAI – Raja Food &amp; Agro Innovations
-              </h1>
-              <p className="text-xs text-slate-400">
-                Production MES, Mass Balance &amp; Food Safety QC
-              </p>
-            </div>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer ${
+              sidebarCollapsed ? 'mx-auto' : ''
+            }`}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Sync Queue Badge */}
-            <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                outbox.length > 0
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
-                  : 'bg-slate-800 text-slate-300 border-slate-700'
-              }`}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>Sync Queue: {outbox.length} pending</span>
+        {/* Grouped Navigation */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+          {navGroups.map((group) => (
+            <div key={group.label} className="space-y-1">
+              {!sidebarCollapsed && (
+                <div className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  {group.label}
+                </div>
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={sidebarCollapsed ? item.label : undefined}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      sidebarCollapsed ? 'justify-center' : 'justify-between'
+                    } ${
+                      active
+                        ? 'bg-amber-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </div>
+                    {!sidebarCollapsed && item.badge > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] rounded-full font-bold ${
+                          active
+                            ? 'bg-slate-900 text-amber-400'
+                            : 'bg-amber-500 text-slate-950'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
+          ))}
+        </nav>
 
-            {/* Wi-Fi Online / Offline Toggle */}
+        {/* Pinned Footer Actions */}
+        <div className="p-2.5 border-t border-slate-800 space-y-1 shrink-0">
+          {hasPermission('masters:write') && (
             <button
               type="button"
-              onClick={handleToggleOnline}
-              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer border ${
-                isOnline
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400'
-                  : 'bg-rose-600 hover:bg-rose-500 text-white border-rose-400'
+              onClick={openUsersModal}
+              title={sidebarCollapsed ? 'Users' : undefined}
+              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-amber-300 hover:bg-slate-800 cursor-pointer ${
+                sidebarCollapsed ? 'justify-center' : ''
               }`}
             >
-              {isOnline ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
-              <span>Wi-Fi: {isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+              <Users className="w-4 h-4 shrink-0" />
+              {!sidebarCollapsed && <span>Users</span>}
             </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setPwdError(null);
+              setShowPwdModal(true);
+            }}
+            title={sidebarCollapsed ? 'Change Password' : undefined}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer ${
+              sidebarCollapsed ? 'justify-center' : ''
+            }`}
+          >
+            <KeyRound className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Change Password</span>}
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={sidebarCollapsed ? 'Sign Out' : undefined}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-300 hover:bg-slate-800 hover:text-rose-200 cursor-pointer ${
+              sidebarCollapsed ? 'justify-center' : ''
+            }`}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Sign Out</span>}
+          </button>
+        </div>
+      </aside>
 
-            {/* User, Change Password, Users (Admin) & Logout */}
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-700">
-              <div className="text-right hidden sm:block">
-                <div className="text-xs font-bold text-white leading-tight">
-                  {user.full_name}
+      {/* ================= MOBILE / PORTRAIT DRAWER ================= */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <aside
+            className="w-72 h-full bg-slate-900 text-white flex flex-col border-r border-slate-800 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-bold">
+                  <Factory className="w-4 h-4" />
                 </div>
-                <div className="text-[11px] text-amber-400 font-semibold">
-                  {(user.roles || []).join(', ') || 'User'}
+                <div>
+                  <div className="text-sm font-bold leading-tight">RFAI MES</div>
+                  <div className="text-[10px] text-slate-400">Raja Food &amp; Agro</div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+              {navGroups.map((group) => (
+                <div key={group.label} className="space-y-1">
+                  <div className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {group.label}
+                  </div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileNavOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer ${
+                          active
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span>{item.label}</span>
+                        </div>
+                        {item.badge > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] rounded-full font-bold ${
+                              active
+                                ? 'bg-slate-900 text-amber-400'
+                                : 'bg-amber-500 text-slate-950'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+
+            <div className="p-3 border-t border-slate-800 space-y-1">
               {hasPermission('masters:write') && (
                 <button
                   type="button"
-                  onClick={openUsersModal}
-                  title="Manage Users"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold cursor-pointer border border-slate-700"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    openUsersModal();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-amber-300 hover:bg-slate-800 cursor-pointer"
                 >
-                  <Users className="w-3.5 h-3.5" />
+                  <Users className="w-4 h-4" />
                   <span>Users</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => {
+                  setMobileNavOpen(false);
                   setPwdError(null);
                   setShowPwdModal(true);
                 }}
-                title="Change Password"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-700"
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Password</span>
+                <KeyRound className="w-4 h-4" />
+                <span>Change Password</span>
               </button>
               <button
                 type="button"
-                onClick={handleLogout}
-                title="Logout"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-700"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  handleLogout();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-rose-300 hover:bg-slate-800 cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Logout</span>
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
               </button>
             </div>
-          </div>
+          </aside>
         </div>
+      )}
 
-        {/* Navigation Tabs */}
-        <div className="bg-slate-950/60 border-t border-slate-800">
-          <nav className="max-w-7xl mx-auto px-4 flex overflow-x-auto gap-1 py-1.5">
-            {[
-              {
-                id: 'control_tower',
-                label: '1. Control Tower (Management)',
-                icon: LayoutDashboard,
-              },
-              {
-                id: 'shop_floor',
-                label: '2. Shop-Floor Tablet (Operator)',
-                icon: Tablet,
-              },
-              {
-                id: 'stores_qc',
-                label: '3. Stores GRN & Incoming QC',
-                icon: PackageCheck,
-              },
-              {
-                id: 'audit',
-                label: '4. Audit & Traceability',
-                icon: History,
-              },
-              {
-                id: 'maintenance',
-                label: '5. Maintenance & Calibration',
-                icon: Wrench,
-              },
-              {
-                id: 'capa',
-                label: '6. Deviation & CAPA',
-                icon: AlertOctagon,
-              },
-              {
-                id: 'costing',
-                label: '7. Batch Costing',
-                icon: Calculator,
-              },
-              {
-                id: 'exports',
-                label: '8. Vyapar Export',
-                icon: Download,
-              },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                    active
-                      ? 'bg-amber-500 text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
-                  {tab.id === 'stores_qc' && pendingInspections.hold_lots?.length > 0 && (
-                    <span
-                      className={`ml-1 px-1.5 py-0.5 text-[10px] rounded-full font-bold ${
-                        active
-                          ? 'bg-slate-900 text-amber-400'
-                          : 'bg-amber-500 text-slate-950'
-                      }`}
-                    >
-                      {pendingInspections.hold_lots.length}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
+      {/* ================= CONTENT AREA ================= */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
+          sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64'
+        }`}
+      >
+        {/* Slim Top Header Bar */}
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open navigation menu"
+                className="lg:hidden p-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate leading-tight">
+                  {activeNavMeta.label}
+                </h1>
+                <p className="text-xs text-slate-500 truncate">
+                  {activeNavMeta.subtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {/* Sync Queue Badge */}
+              <div
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                  outbox.length > 0
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>Sync: {outbox.length} pending</span>
+              </div>
+
+              {/* Wi-Fi Online / Offline Toggle */}
+              <button
+                type="button"
+                onClick={handleToggleOnline}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer border ${
+                  isOnline
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                    : 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+                }`}
+              >
+                {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                <span>{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+              </button>
+
+              {/* Logged-in User Info */}
+              <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-slate-200">
+                <div className="text-right">
+                  <div className="text-xs font-bold text-slate-900 leading-tight">
+                    {user.email}
+                  </div>
+                  <div className="text-[11px] text-amber-700 font-semibold">
+                    {(user.roles || []).join(', ') || 'User'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </header>
 
       {/* Graceful Backend / DB Banner */}
       {backendBanner && (
@@ -1671,7 +1898,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
         {/* ================= TAB 1: CONTROL TOWER ================= */}
         {activeTab === 'control_tower' && (
           <div className="space-y-6">
@@ -3245,6 +3472,7 @@ export default function App() {
           </div>
         )}
       </main>
+      </div>
 
       {/* ================= SINGLE-CLICK DIGITAL BATCH RECORD DRAWER ================= */}
       {(batchRecord || batchRecordLoading) && (

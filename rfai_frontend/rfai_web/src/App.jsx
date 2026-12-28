@@ -29,6 +29,8 @@ import {
   Play,
   Pause,
   RotateCcw,
+  KeyRound,
+  Users,
 } from 'lucide-react';
 import { apiRequest, setUnauthorizedHandler } from './api/client';
 import { enqueueMutation, flushOutbox, getOutbox } from './utils/offlineQueue';
@@ -143,6 +145,25 @@ export default function App() {
   const [woSalesOrderRef, setWoSalesOrderRef] = useState('');
   const [woError, setWoError] = useState(null);
   const [woSaving, setWoSaving] = useState(false);
+
+  // Change Password & User Management Modals
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [curPwd, setCurPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdError, setPwdError] = useState(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
+
+  const [showUsersModal, setShowUsersModal] = useState(false);
+  const [usersList, setUsersList] = useState([]);
+  const [rolesList, setRolesList] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState(null);
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserPwd, setNewUserPwd] = useState('');
+  const [newUserRole, setNewUserRole] = useState('Production');
+  const [creatingUser, setCreatingUser] = useState(false);
 
   // Tab 3 GRN Form State
   const [grnSupplierId, setGrnSupplierId] = useState('');
@@ -760,6 +781,123 @@ export default function App() {
     }
   };
 
+  // Change Password & User Management Handlers
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setPwdError(null);
+    if (newPwd.length < 8) {
+      setPwdError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('New password and confirmation do not match.');
+      return;
+    }
+    if (!isOnline) {
+      setPwdError('You are offline. Reconnect to change password.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await apiRequest('/auth/change-password', {
+        method: 'POST',
+        body: { current_password: curPwd, new_password: newPwd },
+      });
+      setShowPwdModal(false);
+      setCurPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      showToast('success', 'Password updated successfully.');
+    } catch (err) {
+      setPwdError(err.message || 'Failed to update password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
+
+  const loadUsersAndRoles = useCallback(async () => {
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const [uRes, rRes] = await Promise.all([
+        apiRequest('/users'),
+        apiRequest('/roles'),
+      ]);
+      setUsersList(Array.isArray(uRes) ? uRes : []);
+      setRolesList(Array.isArray(rRes) ? rRes : []);
+    } catch (err) {
+      setUsersError(err.message || 'Failed to load users and roles.');
+    } finally {
+      setUsersLoading(false);
+    }
+  }, []);
+
+  const openUsersModal = () => {
+    setShowUsersModal(true);
+    loadUsersAndRoles();
+  };
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    setUsersError(null);
+    if (!newUserEmail.trim() || !newUserName.trim() || newUserPwd.length < 8) {
+      setUsersError('Email, Full Name, and Password (min 8 chars) are required.');
+      return;
+    }
+    setCreatingUser(true);
+    try {
+      const created = await apiRequest('/users', {
+        method: 'POST',
+        body: {
+          email: newUserEmail.trim(),
+          full_name: newUserName.trim(),
+          password: newUserPwd,
+          role_name: newUserRole,
+        },
+      });
+      setNewUserEmail('');
+      setNewUserName('');
+      setNewUserPwd('');
+      showToast('success', `User ${created.email} (${created.role}) created.`);
+      await loadUsersAndRoles();
+    } catch (err) {
+      setUsersError(err.message || 'Failed to create user.');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleToggleUserActive = async (targetUser) => {
+    setUsersError(null);
+    try {
+      const updated = await apiRequest(`/users/${targetUser.id}`, {
+        method: 'PATCH',
+        body: { is_active: !targetUser.is_active },
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      showToast(
+        'success',
+        `${updated.email} is now ${updated.is_active ? 'Active' : 'Inactive'}.`
+      );
+    } catch (err) {
+      setUsersError(err.message || 'Failed to update user status.');
+    }
+  };
+
+  const handleChangeUserRole = async (targetUser, roleName) => {
+    setUsersError(null);
+    try {
+      const updated = await apiRequest(`/users/${targetUser.id}`, {
+        method: 'PATCH',
+        body: { role_name: roleName },
+      });
+      setUsersList((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      showToast('success', `${updated.email} role updated to ${updated.role}.`);
+    } catch (err) {
+      setUsersError(err.message || 'Failed to update user role.');
+    }
+  };
+
   // Tab 4: Traceability Search
   const handleTraceLot = async (e) => {
     if (e) e.preventDefault();
@@ -912,7 +1050,7 @@ export default function App() {
               <span>Wi-Fi: {isOnline ? 'ONLINE' : 'OFFLINE'}</span>
             </button>
 
-            {/* User & Logout */}
+            {/* User, Change Password, Users (Admin) & Logout */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-700">
               <div className="text-right hidden sm:block">
                 <div className="text-xs font-bold text-white leading-tight">
@@ -922,6 +1060,29 @@ export default function App() {
                   {(user.roles || []).join(', ') || 'User'}
                 </div>
               </div>
+              {hasPermission('masters:write') && (
+                <button
+                  type="button"
+                  onClick={openUsersModal}
+                  title="Manage Users"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold cursor-pointer border border-slate-700"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Users</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPwdError(null);
+                  setShowPwdModal(true);
+                }}
+                title="Change Password"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-700"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Password</span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}
@@ -2509,6 +2670,285 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ================= CHANGE PASSWORD MODAL ================= */}
+      {showPwdModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowPwdModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-blue-600" />
+                <span>Change Password</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPwdModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pwdError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{pwdError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleChangePassword} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Current Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={curPwd}
+                  onChange={(e) => setCurPwd(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  New Password (min 8 chars) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Confirm New Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPwdModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwdSaving}
+                  className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {pwdSaving ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= USER MANAGEMENT MODAL (ADMIN) ================= */}
+      {showUsersModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowUsersModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-blue-600" />
+                  <span>User &amp; Role Management</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Create individual operator, QC, Stores, and Management accounts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUsersModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {usersError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{usersError}</span>
+              </div>
+            )}
+
+            {/* + New User Form */}
+            <form
+              onSubmit={handleCreateUser}
+              className="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newUserEmail}
+                  onChange={(e) => setNewUserEmail(e.target.value)}
+                  placeholder="operator1@rfai.local"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUserName}
+                  onChange={(e) => setNewUserName(e.target.value)}
+                  placeholder="S. Patil"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Password (min 8) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newUserPwd}
+                  onChange={(e) => setNewUserPwd(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Role *
+                </label>
+                <select
+                  value={newUserRole}
+                  onChange={(e) => setNewUserRole(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                >
+                  {rolesList.length === 0 ? (
+                    <option value="Production">Production</option>
+                  ) : (
+                    rolesList.map((r) => (
+                      <option key={r.id} value={r.name}>
+                        {r.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div>
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                >
+                  {creatingUser ? 'Creating...' : '+ New User'}
+                </button>
+              </div>
+            </form>
+
+            {/* Users Table */}
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                    <th className="py-2.5 px-3">Email</th>
+                    <th className="py-2.5 px-3">Full Name</th>
+                    <th className="py-2.5 px-3">Role</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {usersLoading ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500 text-xs">
+                        Loading users...
+                      </td>
+                    </tr>
+                  ) : (
+                    usersList.map((u) => (
+                      <tr key={u.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-mono text-xs font-semibold text-slate-900">
+                          {u.email}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs font-medium text-slate-800">
+                          {u.full_name}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={u.role}
+                            onChange={(e) => handleChangeUserRole(u, e.target.value)}
+                            className="px-2 py-1 rounded border border-slate-300 bg-white text-xs font-semibold"
+                          >
+                            {rolesList.map((r) => (
+                              <option key={r.id} value={r.name}>
+                                {r.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                              u.is_active
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border-rose-300'
+                            }`}
+                          >
+                            {u.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            disabled={u.id === user.id && u.is_active}
+                            onClick={() => handleToggleUserActive(u)}
+                            className={`px-2.5 py-1 rounded text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                              u.is_active
+                                ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
+                            }`}
+                          >
+                            {u.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

@@ -8,6 +8,7 @@ from app.api.v1.masters import router as masters_router
 from app.api.v1.production import router as production_router
 from app.api.v1.qc import router as qc_router
 from app.api.v1.traceability import router as traceability_router
+from app.api.v1.users import router as users_router
 from app.core.config import settings
 
 app = FastAPI(title="RFAI Manufacturing API", version="1.0.0")
@@ -27,6 +28,7 @@ app.include_router(qc_router)
 app.include_router(production_router)
 app.include_router(traceability_router)
 app.include_router(control_tower_router)
+app.include_router(users_router)
 
 
 @app.get("/api/v1/health")

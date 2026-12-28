@@ -1,14 +1,16 @@
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.core.audit import log_audit_event
 from app.core.database import get_db
 from app.core.security import (
     create_access_token,
     get_current_user,
     get_user_roles_and_permissions,
+    hash_password,
     verify_password,
 )
 from app.models.security import User
@@ -86,6 +88,11 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     )
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
 @router.get("/me", response_model=UserProfile)
 def read_me(
     current_user: User = Depends(get_current_user),
@@ -101,3 +108,28 @@ def read_me(
         roles=roles,
         permissions=permissions,
     )
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    current_user.password_hash = hash_password(payload.new_password)
+    log_audit_event(
+        db,
+        user_id=current_user.id,
+        entity_name="users",
+        entity_id=str(current_user.id),
+        action="CHANGE_PASSWORD",
+        new_value={"username": current_user.username},
+    )
+    db.commit()
+    return {"message": "Password updated successfully"}

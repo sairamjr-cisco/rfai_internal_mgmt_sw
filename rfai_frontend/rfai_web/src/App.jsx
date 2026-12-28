@@ -31,8 +31,13 @@ import {
   RotateCcw,
   KeyRound,
   Users,
+  Wrench,
+  AlertOctagon,
+  Calculator,
+  Download,
+  CalendarClock,
 } from 'lucide-react';
-import { apiRequest, setUnauthorizedHandler } from './api/client';
+import { API_BASE_URL, apiRequest, setUnauthorizedHandler } from './api/client';
 import { enqueueMutation, flushOutbox, getOutbox } from './utils/offlineQueue';
 
 const formatINR = (num) => {
@@ -113,6 +118,18 @@ export default function App() {
   });
   const [auditLogs, setAuditLogs] = useState([]);
 
+  // Phase 2 Shared Data
+  const [equipmentList, setEquipmentList] = useState([]);
+  const [maintenanceLogs, setMaintenanceLogs] = useState([]);
+  const [calibrations, setCalibrations] = useState([]);
+  const [maintenanceDue, setMaintenanceDue] = useState({
+    cutoff_date: '',
+    due_pm_equipment: [],
+    due_calibrations: [],
+  });
+  const [deviations, setDeviations] = useState([]);
+  const [capaActions, setCapaActions] = useState([]);
+
   // Tab 1 Drawer
   const [batchRecord, setBatchRecord] = useState(null);
   const [batchRecordLoading, setBatchRecordLoading] = useState(false);
@@ -164,6 +181,78 @@ export default function App() {
   const [newUserPwd, setNewUserPwd] = useState('');
   const [newUserRole, setNewUserRole] = useState('Production');
   const [creatingUser, setCreatingUser] = useState(false);
+
+  // Tab 5: Maintenance & Calibration Modals
+  const [showEquipModal, setShowEquipModal] = useState(false);
+  const [eqCode, setEqCode] = useState('');
+  const [eqName, setEqName] = useState('');
+  const [eqLine, setEqLine] = useState('');
+  const [eqType, setEqType] = useState('Dryer');
+  const [eqStatus, setEqStatus] = useState('OPERATIONAL');
+  const [eqNextPm, setEqNextPm] = useState('');
+  const [eqError, setEqError] = useState(null);
+  const [eqSaving, setEqSaving] = useState(false);
+
+  const [showMaintModal, setShowMaintModal] = useState(false);
+  const [mEquipId, setMEquipId] = useState('');
+  const [mType, setMType] = useState('PREVENTIVE');
+  const [mDesc, setMDesc] = useState('');
+  const [mDowntime, setMDowntime] = useState('0');
+  const [mCost, setMCost] = useState('0');
+  const [mPerformedBy, setMPerformedBy] = useState('');
+  const [mStatus, setMStatus] = useState('OPEN');
+  const [mError, setMError] = useState(null);
+  const [mSaving, setMSaving] = useState(false);
+
+  const [showCalModal, setShowCalModal] = useState(false);
+  const [calEquipId, setCalEquipId] = useState('');
+  const [calParam, setCalParam] = useState('');
+  const [calStd, setCalStd] = useState('');
+  const [calMeasured, setCalMeasured] = useState('');
+  const [calTol, setCalTol] = useState('');
+  const [calResult, setCalResult] = useState('PASS');
+  const [calNextDue, setCalNextDue] = useState('');
+  const [calCertRef, setCalCertRef] = useState('');
+  const [calError, setCalError] = useState(null);
+  const [calSaving, setCalSaving] = useState(false);
+
+  // Tab 6: Deviation & CAPA Modals
+  const [showDevModal, setShowDevModal] = useState(false);
+  const [devSourceType, setDevSourceType] = useState('WORK_ORDER');
+  const [devSourceId, setDevSourceId] = useState('');
+  const [devSeverity, setDevSeverity] = useState('MAJOR');
+  const [devDesc, setDevDesc] = useState('');
+  const [devRootCause, setDevRootCause] = useState('');
+  const [devError, setDevError] = useState(null);
+  const [devSaving, setDevSaving] = useState(false);
+
+  const [showCapaModal, setShowCapaModal] = useState(false);
+  const [capaDevId, setCapaDevId] = useState('');
+  const [capaType, setCapaType] = useState('CORRECTIVE');
+  const [capaDesc, setCapaDesc] = useState('');
+  const [capaDueDate, setCapaDueDate] = useState('');
+  const [capaError, setCapaError] = useState(null);
+  const [capaSaving, setCapaSaving] = useState(false);
+
+  // Tab 7: Batch Costing
+  const [costWoId, setCostWoId] = useState('');
+  const [costingData, setCostingData] = useState(null);
+  const [costLoading, setCostLoading] = useState(false);
+  const [costError, setCostError] = useState(null);
+  const [rateLabor, setRateLabor] = useState('0');
+  const [ratePower, setRatePower] = useState('0');
+  const [rateFuel, setRateFuel] = useState('0');
+  const [ratePackaging, setRatePackaging] = useState('0');
+  const [rateOverhead, setRateOverhead] = useState('0');
+  const [rateByproductCredit, setRateByproductCredit] = useState('0');
+  const [rateNotes, setRateNotes] = useState('');
+  const [rateSaving, setRateSaving] = useState(false);
+
+  // Tab 8: Vyapar Export
+  const [exportFromDate, setExportFromDate] = useState('');
+  const [exportToDate, setExportToDate] = useState('');
+  const [downloadingKey, setDownloadingKey] = useState(null);
+  const [exportError, setExportError] = useState(null);
 
   // Tab 3 GRN Form State
   const [grnSupplierId, setGrnSupplierId] = useState('');
@@ -249,6 +338,12 @@ export default function App() {
         lotRes,
         fefoRes,
         pendRes,
+        equipRes,
+        maintLogRes,
+        calRes,
+        dueRes,
+        devRes,
+        capaRes,
       ] = await Promise.all([
         apiRequest('/wo').catch((e) => {
           if (e.isNetworkError) throw e;
@@ -270,6 +365,16 @@ export default function App() {
           hold_lots: [],
           pending_inspections: [],
         })),
+        apiRequest('/maintenance/equipment').catch(() => []),
+        apiRequest('/maintenance/logs').catch(() => []),
+        apiRequest('/maintenance/calibrations').catch(() => []),
+        apiRequest('/maintenance/due').catch(() => ({
+          cutoff_date: '',
+          due_pm_equipment: [],
+          due_calibrations: [],
+        })),
+        apiRequest('/capa/deviations').catch(() => []),
+        apiRequest('/capa/actions').catch(() => []),
       ]);
 
       setBackendBanner(null);
@@ -286,6 +391,14 @@ export default function App() {
       setPendingInspections(
         pendRes || { hold_lots: [], pending_inspections: [] }
       );
+      setEquipmentList(Array.isArray(equipRes) ? equipRes : []);
+      setMaintenanceLogs(Array.isArray(maintLogRes) ? maintLogRes : []);
+      setCalibrations(Array.isArray(calRes) ? calRes : []);
+      setMaintenanceDue(
+        dueRes || { cutoff_date: '', due_pm_equipment: [], due_calibrations: [] }
+      );
+      setDeviations(Array.isArray(devRes) ? devRes : []);
+      setCapaActions(Array.isArray(capaRes) ? capaRes : []);
 
       if (hasPermission('control_tower:read')) {
         const ct = await apiRequest('/dashboard/control-tower').catch(() => null);
@@ -926,6 +1039,330 @@ export default function App() {
     return m;
   }, [machines]);
 
+  const equipMap = useMemo(() => {
+    const m = {};
+    for (const eq of equipmentList) m[eq.id] = eq;
+    return m;
+  }, [equipmentList]);
+
+  const devMap = useMemo(() => {
+    const m = {};
+    for (const d of deviations) m[d.id] = d;
+    return m;
+  }, [deviations]);
+
+  const effectiveMEquipId = mEquipId || equipmentList[0]?.id || '';
+  const effectiveCalEquipId = calEquipId || equipmentList[0]?.id || '';
+  const effectiveCapaDevId = capaDevId || deviations[0]?.id || '';
+  const effectiveCostWoId = costWoId || workOrders[0]?.id || '';
+
+  // Phase 2: Maintenance & Calibration Handlers
+  const handleCreateEquipment = async (e) => {
+    e.preventDefault();
+    setEqError(null);
+    if (!eqCode.trim() || !eqName.trim() || !eqType.trim()) {
+      setEqError('Equipment Code, Name, and Asset Type are required.');
+      return;
+    }
+    setEqSaving(true);
+    try {
+      const created = await apiRequest('/maintenance/equipment', {
+        method: 'POST',
+        body: {
+          equipment_code: eqCode.trim().toUpperCase(),
+          name: eqName.trim(),
+          line_code: eqLine.trim() || null,
+          asset_type: eqType.trim(),
+          status: eqStatus,
+          next_pm_date: eqNextPm || null,
+        },
+      });
+      setShowEquipModal(false);
+      setEqCode('');
+      setEqName('');
+      setEqLine('');
+      setEqNextPm('');
+      showToast('success', `Equipment ${created.equipment_code} added.`);
+      await refreshAllData();
+    } catch (err) {
+      setEqError(err.message || 'Failed to add equipment.');
+    } finally {
+      setEqSaving(false);
+    }
+  };
+
+  const handleCreateMaintenanceLog = async (e) => {
+    e.preventDefault();
+    setMError(null);
+    if (!effectiveMEquipId || !mDesc.trim()) {
+      setMError('Equipment and Description are required.');
+      return;
+    }
+    setMSaving(true);
+    try {
+      await apiRequest('/maintenance/logs', {
+        method: 'POST',
+        body: {
+          equipment_id: effectiveMEquipId,
+          maintenance_type: mType,
+          description: mDesc.trim(),
+          downtime_minutes: Number(mDowntime) || 0,
+          cost: Number(mCost) || 0,
+          performed_by: mPerformedBy.trim() || null,
+          status: mStatus,
+        },
+      });
+      setShowMaintModal(false);
+      setMDesc('');
+      setMDowntime('0');
+      setMCost('0');
+      setMPerformedBy('');
+      showToast('success', 'Maintenance log recorded.');
+      await refreshAllData();
+    } catch (err) {
+      setMError(err.message || 'Failed to record maintenance log.');
+    } finally {
+      setMSaving(false);
+    }
+  };
+
+  const handleUpdateMaintStatus = async (logId, nextStatus) => {
+    try {
+      await apiRequest(`/maintenance/logs/${logId}`, {
+        method: 'PATCH',
+        body: { status: nextStatus },
+      });
+      showToast('success', `Maintenance status updated to ${nextStatus}.`);
+      await refreshAllData();
+    } catch (err) {
+      showToast('error', err.message);
+    }
+  };
+
+  const handleCreateCalibration = async (e) => {
+    e.preventDefault();
+    setCalError(null);
+    if (!effectiveCalEquipId || !calParam.trim() || !calStd.trim() || !calMeasured.trim() || !calTol.trim()) {
+      setCalError('All required calibration fields must be filled.');
+      return;
+    }
+    setCalSaving(true);
+    try {
+      await apiRequest('/maintenance/calibrations', {
+        method: 'POST',
+        body: {
+          equipment_id: effectiveCalEquipId,
+          parameter_name: calParam.trim(),
+          reference_standard: calStd.trim(),
+          measured_value: calMeasured.trim(),
+          tolerance: calTol.trim(),
+          result: calResult,
+          next_due_date: calNextDue || null,
+          certificate_ref: calCertRef.trim() || null,
+        },
+      });
+      setShowCalModal(false);
+      setCalParam('');
+      setCalStd('');
+      setCalMeasured('');
+      setCalTol('');
+      setCalNextDue('');
+      setCalCertRef('');
+      showToast('success', 'Calibration record saved.');
+      await refreshAllData();
+    } catch (err) {
+      setCalError(err.message || 'Failed to save calibration.');
+    } finally {
+      setCalSaving(false);
+    }
+  };
+
+  // Phase 2: Deviation & CAPA Handlers
+  const handleCreateDeviation = async (e) => {
+    e.preventDefault();
+    setDevError(null);
+    if (!devSourceId.trim() || !devDesc.trim()) {
+      setDevError('Source ID and Description are required.');
+      return;
+    }
+    setDevSaving(true);
+    try {
+      const created = await apiRequest('/capa/deviations', {
+        method: 'POST',
+        body: {
+          source_type: devSourceType,
+          source_id: devSourceId.trim(),
+          severity: devSeverity,
+          description: devDesc.trim(),
+          root_cause: devRootCause.trim() || null,
+        },
+      });
+      setShowDevModal(false);
+      setDevSourceId('');
+      setDevDesc('');
+      setDevRootCause('');
+      showToast('success', `Deviation ${created.deviation_code} raised.`);
+      await refreshAllData();
+    } catch (err) {
+      setDevError(err.message || 'Failed to raise deviation.');
+    } finally {
+      setDevSaving(false);
+    }
+  };
+
+  const handleUpdateDeviationStatus = async (devId, nextStatus) => {
+    try {
+      await apiRequest(`/capa/deviations/${devId}`, {
+        method: 'PATCH',
+        body: { status: nextStatus },
+      });
+      showToast('success', `Deviation status updated to ${nextStatus}.`);
+      await refreshAllData();
+    } catch (err) {
+      showToast('error', err.message);
+    }
+  };
+
+  const handleCreateCapaAction = async (e) => {
+    e.preventDefault();
+    setCapaError(null);
+    if (!effectiveCapaDevId || !capaDesc.trim()) {
+      setCapaError('Deviation and Description are required.');
+      return;
+    }
+    setCapaSaving(true);
+    try {
+      await apiRequest('/capa/actions', {
+        method: 'POST',
+        body: {
+          deviation_id: effectiveCapaDevId,
+          action_type: capaType,
+          description: capaDesc.trim(),
+          due_date: capaDueDate || null,
+        },
+      });
+      setShowCapaModal(false);
+      setCapaDesc('');
+      setCapaDueDate('');
+      showToast('success', 'CAPA action added.');
+      await refreshAllData();
+    } catch (err) {
+      setCapaError(err.message || 'Failed to add CAPA action.');
+    } finally {
+      setCapaSaving(false);
+    }
+  };
+
+  const handleUpdateCapaStatus = async (actionId, nextStatus) => {
+    try {
+      await apiRequest(`/capa/actions/${actionId}`, {
+        method: 'PATCH',
+        body: { status: nextStatus },
+      });
+      showToast('success', `CAPA action status updated to ${nextStatus}.`);
+      await refreshAllData();
+    } catch (err) {
+      showToast('error', err.message);
+    }
+  };
+
+  // Phase 2: Batch Costing
+  const loadWoCosting = useCallback(async (woId) => {
+    if (!woId || !token || !isOnline) return;
+    setCostLoading(true);
+    setCostError(null);
+    try {
+      const data = await apiRequest(`/costing/wo/${woId}`);
+      setCostingData(data);
+      const b = data.conversion_breakdown || {};
+      setRateLabor(String(b.labor_cost ?? '0'));
+      setRatePower(String(b.power_cost ?? '0'));
+      setRateFuel(String(b.fuel_gas_cost ?? '0'));
+      setRatePackaging(String(b.packaging_cost ?? '0'));
+      setRateOverhead(String(b.overhead_cost ?? '0'));
+      setRateByproductCredit(String(data.byproduct_credit ?? '0'));
+    } catch (err) {
+      setCostError(err.message || 'Failed to load batch costing.');
+    } finally {
+      setCostLoading(false);
+    }
+  }, [token, isOnline]);
+
+  useEffect(() => {
+    if (activeTab === 'costing' && effectiveCostWoId) {
+      loadWoCosting(effectiveCostWoId);
+    }
+  }, [activeTab, effectiveCostWoId, loadWoCosting]);
+
+  const handleSaveConversionRates = async (e) => {
+    e.preventDefault();
+    if (!effectiveCostWoId) return;
+    setCostError(null);
+    setRateSaving(true);
+    try {
+      const updated = await apiRequest(`/costing/wo/${effectiveCostWoId}/rates`, {
+        method: 'POST',
+        body: {
+          labor_cost: Number(rateLabor) || 0,
+          power_cost: Number(ratePower) || 0,
+          fuel_gas_cost: Number(rateFuel) || 0,
+          packaging_cost: Number(ratePackaging) || 0,
+          overhead_cost: Number(rateOverhead) || 0,
+          byproduct_credit: Number(rateByproductCredit) || 0,
+          notes: rateNotes.trim() || null,
+        },
+      });
+      setCostingData(updated);
+      showToast('success', `Conversion rates saved for ${updated.wo_number}.`);
+    } catch (err) {
+      setCostError(err.message || 'Failed to save conversion rates.');
+    } finally {
+      setRateSaving(false);
+    }
+  };
+
+  // Phase 2: Vyapar CSV Download (Authenticated Blob)
+  const handleDownloadVyaparCsv = async (key, endpoint, filename) => {
+    setExportError(null);
+    setDownloadingKey(key);
+    try {
+      const params = new URLSearchParams();
+      if (exportFromDate) params.set('from_date', exportFromDate);
+      if (exportToDate) params.set('to_date', exportToDate);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const res = await fetch(`${API_BASE_URL}${endpoint}${qs}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!res.ok) {
+        let msg = `Export failed (${res.status})`;
+        try {
+          const j = await res.json();
+          if (j?.detail) msg = j.detail;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('success', `Downloaded ${filename}`);
+    } catch (err) {
+      setExportError(err.message || 'Failed to download CSV.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
   // ================= LOGIN VIEW =================
   if (!token || !user) {
     return (
@@ -1119,6 +1556,26 @@ export default function App() {
                 id: 'audit',
                 label: '4. Audit & Traceability',
                 icon: History,
+              },
+              {
+                id: 'maintenance',
+                label: '5. Maintenance & Calibration',
+                icon: Wrench,
+              },
+              {
+                id: 'capa',
+                label: '6. Deviation & CAPA',
+                icon: AlertOctagon,
+              },
+              {
+                id: 'costing',
+                label: '7. Batch Costing',
+                icon: Calculator,
+              },
+              {
+                id: 'exports',
+                label: '8. Vyapar Export',
+                icon: Download,
               },
             ].map((tab) => {
               const Icon = tab.icon;
@@ -2099,6 +2556,694 @@ export default function App() {
             </section>
           </div>
         )}
+
+        {/* ================= TAB 5: MAINTENANCE & CALIBRATION ================= */}
+        {activeTab === 'maintenance' && (
+          <div className="space-y-6">
+            {/* Due / Overdue Banner */}
+            {(maintenanceDue.due_pm_equipment?.length > 0 ||
+              maintenanceDue.due_calibrations?.length > 0) && (
+              <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-xl p-4 flex items-start gap-3">
+                <CalendarClock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-sm space-y-1">
+                  <div className="font-bold">
+                    Upcoming / Overdue PM &amp; Calibrations (Cutoff:{' '}
+                    {maintenanceDue.cutoff_date})
+                  </div>
+                  <div className="text-xs text-amber-900">
+                    PM Due: {maintenanceDue.due_pm_equipment?.length || 0} equipment asset(s) ·
+                    Calibrations Due: {maintenanceDue.due_calibrations?.length || 0} instrument(s)
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Equipment Assets */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Wrench className="w-4 h-4 text-slate-600" />
+                  Equipment Assets ({equipmentList.length})
+                </h2>
+                {hasPermission('masters:write') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEqError(null);
+                      setShowEquipModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Equipment</span>
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                      <th className="py-3 px-4">Code</th>
+                      <th className="py-3 px-4">Name</th>
+                      <th className="py-3 px-4">Line</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Last PM</th>
+                      <th className="py-3 px-4">Next PM</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {equipmentList.map((eq) => (
+                      <tr key={eq.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                          {eq.equipment_code}
+                        </td>
+                        <td className="py-3 px-4 font-semibold">{eq.name}</td>
+                        <td className="py-3 px-4 font-mono text-xs">{eq.line_code || '—'}</td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                              eq.status === 'OPERATIONAL'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : eq.status === 'MAINTENANCE'
+                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                : 'bg-rose-100 text-rose-800 border-rose-300'
+                            }`}
+                          >
+                            {eq.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs">{eq.last_pm_date || '—'}</td>
+                        <td className="py-3 px-4 font-mono text-xs">{eq.next_pm_date || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Maintenance Logs */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  Maintenance Logs ({maintenanceLogs.length})
+                </h2>
+                {(hasPermission('maintenance:manage') || hasPermission('masters:write')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMError(null);
+                      setShowMaintModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Log Maintenance</span>
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                      <th className="py-3 px-4">Equipment</th>
+                      <th className="py-3 px-4">Type</th>
+                      <th className="py-3 px-4">Description</th>
+                      <th className="py-3 px-4 text-right">Downtime</th>
+                      <th className="py-3 px-4 text-right">Cost</th>
+                      <th className="py-3 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {maintenanceLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono font-bold text-xs">
+                          {equipMap[log.equipment_id]?.equipment_code || log.equipment_id}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold">{log.maintenance_type}</td>
+                        <td className="py-3 px-4 text-xs">{log.description}</td>
+                        <td className="py-3 px-4 text-right font-mono text-xs">
+                          {log.downtime_minutes} min
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs">
+                          {formatINR(log.cost)}
+                        </td>
+                        <td className="py-3 px-4">
+                          {hasPermission('maintenance:manage') || hasPermission('masters:write') ? (
+                            <select
+                              value={log.status}
+                              onChange={(e) => handleUpdateMaintStatus(log.id, e.target.value)}
+                              className="px-2 py-1 rounded border border-slate-300 bg-white text-xs font-bold"
+                            >
+                              <option value="OPEN">OPEN</option>
+                              <option value="IN_PROGRESS">IN_PROGRESS</option>
+                              <option value="COMPLETED">COMPLETED</option>
+                            </select>
+                          ) : (
+                            <span className="text-xs font-bold">{log.status}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Calibration Records */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  Calibration Records ({calibrations.length})
+                </h2>
+                {(hasPermission('maintenance:manage') || hasPermission('masters:write')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCalError(null);
+                      setShowCalModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Log Calibration</span>
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                      <th className="py-3 px-4">Equipment</th>
+                      <th className="py-3 px-4">Parameter</th>
+                      <th className="py-3 px-4">Measured / Tol</th>
+                      <th className="py-3 px-4">Result</th>
+                      <th className="py-3 px-4">Next Due</th>
+                      <th className="py-3 px-4">Certificate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {calibrations.map((c) => (
+                      <tr key={c.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono font-bold text-xs">
+                          {equipMap[c.equipment_id]?.equipment_code || c.equipment_id}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold">{c.parameter_name}</td>
+                        <td className="py-3 px-4 font-mono text-xs">
+                          {c.measured_value} ({c.tolerance})
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold border ${
+                              c.result === 'PASS'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-rose-100 text-rose-800 border-rose-300'
+                            }`}
+                          >
+                            {c.result}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs">{c.next_due_date || '—'}</td>
+                        <td className="py-3 px-4 font-mono text-xs">{c.certificate_ref || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* ================= TAB 6: DEVIATION & CAPA ================= */}
+        {activeTab === 'capa' && (
+          <div className="space-y-6">
+            {/* Deviations Table */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <AlertOctagon className="w-4 h-4 text-rose-600" />
+                  Deviations ({deviations.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDevError(null);
+                    setShowDevModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Raise Deviation</span>
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                      <th className="py-3 px-4">Code</th>
+                      <th className="py-3 px-4">Source</th>
+                      <th className="py-3 px-4">Severity</th>
+                      <th className="py-3 px-4">Description &amp; Root Cause</th>
+                      <th className="py-3 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {deviations.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500 text-sm">
+                          No deviations logged yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      deviations.map((d) => (
+                        <tr key={d.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono font-bold text-xs">
+                            {d.deviation_code}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-xs">
+                            {d.source_type}: {d.source_id}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold border ${
+                                d.severity === 'CRITICAL'
+                                  ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                  : d.severity === 'MAJOR'
+                                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                  : 'bg-slate-100 text-slate-700 border-slate-300'
+                              }`}
+                            >
+                              {d.severity}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs">
+                            <div className="font-semibold text-slate-900">{d.description}</div>
+                            {d.root_cause && (
+                              <div className="text-slate-500 mt-0.5">
+                                Root Cause: {d.root_cause}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <select
+                              value={d.status}
+                              onChange={(e) => handleUpdateDeviationStatus(d.id, e.target.value)}
+                              className="px-2 py-1 rounded border border-slate-300 bg-white text-xs font-bold"
+                            >
+                              <option value="OPEN">OPEN</option>
+                              <option value="INVESTIGATING">INVESTIGATING</option>
+                              <option value="CAPA_PENDING">CAPA_PENDING</option>
+                              <option value="CLOSED">CLOSED</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* CAPA Actions Table */}
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  CAPA Actions ({capaActions.length})
+                </h2>
+                <button
+                  type="button"
+                  disabled={deviations.length === 0}
+                  onClick={() => {
+                    setCapaError(null);
+                    setShowCapaModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add CAPA Action</span>
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500 font-semibold">
+                      <th className="py-3 px-4">Deviation</th>
+                      <th className="py-3 px-4">Type</th>
+                      <th className="py-3 px-4">Action Description</th>
+                      <th className="py-3 px-4">Due Date</th>
+                      <th className="py-3 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {capaActions.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500 text-sm">
+                          No CAPA actions recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      capaActions.map((a) => (
+                        <tr key={a.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono text-xs font-bold">
+                            {devMap[a.deviation_id]?.deviation_code || a.deviation_id}
+                          </td>
+                          <td className="py-3 px-4 text-xs font-semibold">{a.action_type}</td>
+                          <td className="py-3 px-4 text-xs">{a.description}</td>
+                          <td className="py-3 px-4 font-mono text-xs">{a.due_date || '—'}</td>
+                          <td className="py-3 px-4">
+                            <select
+                              value={a.status}
+                              onChange={(e) => handleUpdateCapaStatus(a.id, e.target.value)}
+                              className="px-2 py-1 rounded border border-slate-300 bg-white text-xs font-bold"
+                            >
+                              <option value="OPEN">OPEN</option>
+                              <option value="IN_PROGRESS">IN_PROGRESS</option>
+                              <option value="VERIFIED">VERIFIED</option>
+                              <option value="CLOSED">CLOSED</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* ================= TAB 7: BATCH COSTING ================= */}
+        {activeTab === 'costing' && (
+          <div className="space-y-6">
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Calculator className="w-5 h-5 text-blue-600" />
+                  Work Order Conversion Costing
+                </h2>
+                {costingData?.validation_status === 'TO_BE_VALIDATED' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    TO_BE_VALIDATED
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-3 items-center">
+                <select
+                  value={effectiveCostWoId}
+                  onChange={(e) => setCostWoId(e.target.value)}
+                  className="flex-1 min-w-[240px] px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold"
+                >
+                  {workOrders.length === 0 && <option value="">No Work Orders</option>}
+                  {workOrders.map((wo) => (
+                    <option key={wo.id} value={wo.id}>
+                      {wo.wo_number} — {itemMap[wo.item_id]?.name || 'Item'} [{wo.status}]
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => loadWoCosting(effectiveCostWoId)}
+                  disabled={!effectiveCostWoId || costLoading}
+                  className="px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  {costLoading ? 'Refreshing...' : 'Refresh Costing'}
+                </button>
+              </div>
+
+              {costError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                  {costError}
+                </div>
+              )}
+
+              {costingData && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">RM Cost</div>
+                    <div className="text-base font-bold font-mono mt-1">
+                      {formatINR(costingData.total_rm_cost)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Conversion Cost
+                    </div>
+                    <div className="text-base font-bold font-mono mt-1">
+                      {formatINR(costingData.total_conversion_cost)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Byproduct Credit
+                    </div>
+                    <div className="text-base font-bold font-mono text-emerald-700 mt-1">
+                      -{formatINR(costingData.byproduct_credit)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900 text-white p-3 rounded-xl">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase">
+                      Total Batch Cost
+                    </div>
+                    <div className="text-base font-bold font-mono mt-1">
+                      {formatINR(costingData.total_batch_cost)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase">
+                      Actual Yield
+                    </div>
+                    <div className="text-base font-bold font-mono mt-1">
+                      {costingData.actual_yield_kg} kg
+                    </div>
+                  </div>
+                  <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
+                    <div className="text-[11px] font-bold text-emerald-700 uppercase">
+                      Cost / kg FG
+                    </div>
+                    <div className="text-base font-bold font-mono text-emerald-900 mt-1">
+                      {costingData.cost_per_kg_fg != null
+                        ? formatINR(costingData.cost_per_kg_fg)
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Edit Conversion Rates Form */}
+            {(hasPermission('masters:write') || hasPermission('accounts:read')) && (
+              <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+                <h3 className="text-base font-bold text-slate-900 mb-3">
+                  Configure Conversion Cost Rates (₹)
+                </h3>
+                <form
+                  onSubmit={handleSaveConversionRates}
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+                >
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Labor (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={rateLabor}
+                      onChange={(e) => setRateLabor(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Power / Utilities (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={ratePower}
+                      onChange={(e) => setRatePower(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Fuel / Gas (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={rateFuel}
+                      onChange={(e) => setRateFuel(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Packaging (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={ratePackaging}
+                      onChange={(e) => setRatePackaging(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Overhead (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={rateOverhead}
+                      onChange={(e) => setRateOverhead(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Byproduct Credit (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={rateByproductCredit}
+                      onChange={(e) => setRateByproductCredit(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Notes
+                    </label>
+                    <input
+                      type="text"
+                      value={rateNotes}
+                      onChange={(e) => setRateNotes(e.target.value)}
+                      placeholder="Shift A actuals"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      disabled={!effectiveCostWoId || rateSaving}
+                      className="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
+                    >
+                      {rateSaving ? 'Saving...' : 'Save Rates'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* ================= TAB 8: VYAPAR CSV EXPORT ================= */}
+        {activeTab === 'exports' && (
+          <div className="space-y-6">
+            <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Download className="w-5 h-5 text-blue-600" />
+                  Vyapar Accounting CSV Export Bridge
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Download UTF-8 CSV files formatted for Vyapar accounting import.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-lg">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    From Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={exportFromDate}
+                    onChange={(e) => setExportFromDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    To Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={exportToDate}
+                    onChange={(e) => setExportToDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              {exportError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                  {exportError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                {[
+                  {
+                    key: 'purchases',
+                    title: 'Purchases (GRN)',
+                    desc: 'GRN receipts with supplier GSTIN, invoice/GRN ref, item, lot, qty, and amount.',
+                    endpoint: '/exports/vyapar/purchases',
+                    filename: 'vyapar_purchases.csv',
+                  },
+                  {
+                    key: 'inventory',
+                    title: 'Released Inventory',
+                    desc: 'Current QC-released stock summary by item, lot number, cost, and expiry.',
+                    endpoint: '/exports/vyapar/inventory',
+                    filename: 'vyapar_inventory.csv',
+                  },
+                  {
+                    key: 'sales',
+                    title: 'Sales-Ready FG',
+                    desc: 'Released Finished Goods (FG) lots ready for customer dispatch and invoicing.',
+                    endpoint: '/exports/vyapar/sales-ready',
+                    filename: 'vyapar_sales_ready.csv',
+                  },
+                ].map((card) => (
+                  <div
+                    key={card.key}
+                    className="rounded-xl border border-slate-200 p-4 bg-slate-50/70 flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">{card.title}</h3>
+                      <p className="text-xs text-slate-600 mt-1">{card.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={downloadingKey === card.key}
+                      onClick={() =>
+                        handleDownloadVyaparCsv(card.key, card.endpoint, card.filename)
+                      }
+                      className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>
+                        {downloadingKey === card.key
+                          ? 'Downloading...'
+                          : `Download ${card.filename}`}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
       </main>
 
       {/* ================= SINGLE-CLICK DIGITAL BATCH RECORD DRAWER ================= */}
@@ -2949,6 +4094,596 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= ADD EQUIPMENT MODAL ================= */}
+      {showEquipModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowEquipModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Add Equipment Asset</h3>
+              <button
+                type="button"
+                onClick={() => setShowEquipModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {eqError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                {eqError}
+              </div>
+            )}
+            <form onSubmit={handleCreateEquipment} className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Code *</label>
+                  <input
+                    type="text"
+                    required
+                    value={eqCode}
+                    onChange={(e) => setEqCode(e.target.value)}
+                    placeholder="PULP-001"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Line Code</label>
+                  <input
+                    type="text"
+                    value={eqLine}
+                    onChange={(e) => setEqLine(e.target.value)}
+                    placeholder="LINE-A"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={eqName}
+                  onChange={(e) => setEqName(e.target.value)}
+                  placeholder="Fruit Pulper 1"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Asset Type *</label>
+                  <input
+                    type="text"
+                    required
+                    value={eqType}
+                    onChange={(e) => setEqType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Status</label>
+                  <select
+                    value={eqStatus}
+                    onChange={(e) => setEqStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  >
+                    <option value="OPERATIONAL">OPERATIONAL</option>
+                    <option value="MAINTENANCE">MAINTENANCE</option>
+                    <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Next PM Date</label>
+                <input
+                  type="date"
+                  value={eqNextPm}
+                  onChange={(e) => setEqNextPm(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEquipModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={eqSaving}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {eqSaving ? 'Saving...' : 'Add Equipment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= LOG MAINTENANCE MODAL ================= */}
+      {showMaintModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowMaintModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Log Maintenance</h3>
+              <button
+                type="button"
+                onClick={() => setShowMaintModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {mError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                {mError}
+              </div>
+            )}
+            <form onSubmit={handleCreateMaintenanceLog} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Equipment *</label>
+                <select
+                  value={effectiveMEquipId}
+                  onChange={(e) => setMEquipId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                >
+                  {equipmentList.map((eq) => (
+                    <option key={eq.id} value={eq.id}>
+                      {eq.equipment_code} — {eq.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Type *</label>
+                  <select
+                    value={mType}
+                    onChange={(e) => setMType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  >
+                    <option value="PREVENTIVE">PREVENTIVE</option>
+                    <option value="BREAKDOWN">BREAKDOWN</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Status</label>
+                  <select
+                    value={mStatus}
+                    onChange={(e) => setMStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  >
+                    <option value="OPEN">OPEN</option>
+                    <option value="IN_PROGRESS">IN_PROGRESS</option>
+                    <option value="COMPLETED">COMPLETED</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Description *</label>
+                <input
+                  type="text"
+                  required
+                  value={mDesc}
+                  onChange={(e) => setMDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Downtime (m)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={mDowntime}
+                    onChange={(e) => setMDowntime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Cost (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={mCost}
+                    onChange={(e) => setMCost(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Technician</label>
+                  <input
+                    type="text"
+                    value={mPerformedBy}
+                    onChange={(e) => setMPerformedBy(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMaintModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={mSaving}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  {mSaving ? 'Saving...' : 'Save Log'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= LOG CALIBRATION MODAL ================= */}
+      {showCalModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowCalModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Log Calibration Record</h3>
+              <button
+                type="button"
+                onClick={() => setShowCalModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {calError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                {calError}
+              </div>
+            )}
+            <form onSubmit={handleCreateCalibration} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Equipment *</label>
+                <select
+                  value={effectiveCalEquipId}
+                  onChange={(e) => setCalEquipId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                >
+                  {equipmentList.map((eq) => (
+                    <option key={eq.id} value={eq.id}>
+                      {eq.equipment_code} — {eq.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Parameter *</label>
+                <input
+                  type="text"
+                  required
+                  value={calParam}
+                  onChange={(e) => setCalParam(e.target.value)}
+                  placeholder="Chamber Temp PT-100"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Reference Standard *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={calStd}
+                  onChange={(e) => setCalStd(e.target.value)}
+                  placeholder="NABL Master RTD"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Measured *</label>
+                  <input
+                    type="text"
+                    required
+                    value={calMeasured}
+                    onChange={(e) => setCalMeasured(e.target.value)}
+                    placeholder="50.1 °C"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Tolerance *</label>
+                  <input
+                    type="text"
+                    required
+                    value={calTol}
+                    onChange={(e) => setCalTol(e.target.value)}
+                    placeholder="± 0.5 °C"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Result *</label>
+                  <select
+                    value={calResult}
+                    onChange={(e) => setCalResult(e.target.value)}
+                    className="w-full px-2 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                  >
+                    <option value="PASS">PASS</option>
+                    <option value="FAIL">FAIL</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Next Due</label>
+                  <input
+                    type="date"
+                    value={calNextDue}
+                    onChange={(e) => setCalNextDue(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Cert Ref</label>
+                  <input
+                    type="text"
+                    value={calCertRef}
+                    onChange={(e) => setCalCertRef(e.target.value)}
+                    placeholder="CAL-2026-002"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCalModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={calSaving}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  {calSaving ? 'Saving...' : 'Save Calibration'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= RAISE DEVIATION MODAL ================= */}
+      {showDevModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowDevModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Raise Quality Deviation</h3>
+              <button
+                type="button"
+                onClick={() => setShowDevModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {devError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                {devError}
+              </div>
+            )}
+            <form onSubmit={handleCreateDeviation} className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Source Type *
+                  </label>
+                  <select
+                    value={devSourceType}
+                    onChange={(e) => setDevSourceType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
+                  >
+                    <option value="WORK_ORDER">WORK_ORDER</option>
+                    <option value="LOT">LOT</option>
+                    <option value="EQUIPMENT">EQUIPMENT</option>
+                    <option value="PROCESS_PARAM">PROCESS_PARAM</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Severity *</label>
+                  <select
+                    value={devSeverity}
+                    onChange={(e) => setDevSeverity(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                  >
+                    <option value="MINOR">MINOR</option>
+                    <option value="MAJOR">MAJOR</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Source ID *</label>
+                <input
+                  type="text"
+                  required
+                  value={devSourceId}
+                  onChange={(e) => setDevSourceId(e.target.value)}
+                  placeholder="WO-SD-001-001 or Lot Number"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Description *
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={devDesc}
+                  onChange={(e) => setDevDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Initial Root Cause
+                </label>
+                <input
+                  type="text"
+                  value={devRootCause}
+                  onChange={(e) => setDevRootCause(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDevModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={devSaving}
+                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {devSaving ? 'Raising...' : 'Raise Deviation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= ADD CAPA ACTION MODAL ================= */}
+      {showCapaModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowCapaModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Add CAPA Action</h3>
+              <button
+                type="button"
+                onClick={() => setShowCapaModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {capaError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold">
+                {capaError}
+              </div>
+            )}
+            <form onSubmit={handleCreateCapaAction} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Deviation *</label>
+                <select
+                  value={effectiveCapaDevId}
+                  onChange={(e) => setCapaDevId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                >
+                  {deviations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.deviation_code} ({d.severity})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    Action Type *
+                  </label>
+                  <select
+                    value={capaType}
+                    onChange={(e) => setCapaType(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                  >
+                    <option value="CORRECTIVE">CORRECTIVE</option>
+                    <option value="PREVENTIVE">PREVENTIVE</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">Due Date</label>
+                  <input
+                    type="date"
+                    value={capaDueDate}
+                    onChange={(e) => setCapaDueDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  Action Description *
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  value={capaDesc}
+                  onChange={(e) => setCapaDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCapaModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={capaSaving}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  {capaSaving ? 'Saving...' : 'Add CAPA'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
